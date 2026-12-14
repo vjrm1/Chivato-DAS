@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Chivato DAS (wallboard 936)
 // @namespace    wesser-das
-// @version      3.0
+// @version      3.1
 // @description  Alarmas del DAS sobre el wallboard 936 de Diabolocom: % abandono, llamadas en espera, REs activos y tablero no abierto
 // @match        https://fr6.engage.diabolocom.com/app/*
 // @grant        GM_notification
@@ -19,7 +19,7 @@
   'use strict';
 
   // ===================== CONFIGURACIÓN =====================
-  const VERSION = '3.0';
+  const VERSION = '3.1';
   const CFG = {
     WALLBOARD_URL: 'https://fr6.engage.diabolocom.com/app/wallboards/view/936',
     UMBRAL_ABANDONO_PCT: 5,          // alarma si % abandono >= este valor
@@ -41,7 +41,7 @@
     SEG_SIN_DATOS_ALERTA: 120,       // tablero abierto pero sin datos X s → aviso
     SEG_SIN_TABLERO_ALERTA: 60,      // otras pestañas de Diabolocom: si no hay tablero abierto X s → aviso
     REPETIR_SIN_TABLERO_MIN: 10,
-    VOLUMEN: 0.35,                   // 0 = sin sonido · 0.35 por defecto · 0.6 muy alto
+    VOLUMEN: 0.23,                   // 0 = sin sonido · 0.23 por defecto · 0.5 alto
     REPETICIONES_SONIDO: 2,          // veces que se repite el patrón en cada aviso
   };
   // =========================================================
@@ -82,32 +82,35 @@
   const activarAudio = () => { if (audioCtx && audioCtx.state !== 'running') audioCtx.resume().then(() => pintarSonido()).catch(() => {}); };
   ['pointerdown', 'keydown'].forEach(ev => document.addEventListener(ev, activarAudio, true));
 
-  // Patrones por tipo: [frecuencia Hz (0 = silencio), duración s]
+  // Sonidos tipo campanilla: onda senoidal con un armónico suave y caída natural (no estridente).
+  // Notas: [frecuencia Hz, inicio s]
   const PATRONES = {
-    abandono: [[988, .18], [659, .18], [988, .18], [659, .18], [988, .18], [659, .18]],
-    espera:   [[1319, .12], [0, .06], [1319, .12], [0, .06], [1319, .12], [0, .06], [1319, .12]],
-    re:       [[523, .35], [0, .1], [392, .35], [0, .1], [523, .35], [0, .1], [392, .35]],
-    general:  [[880, .2], [0, .08], [880, .2], [0, .08], [880, .2]],
+    abandono: [[1046.5, 0], [880, 0.22], [698.5, 0.44]],          // Do6-La5-Fa5 descendente: "algo va mal"
+    espera:   [[1318.5, 0], [1318.5, 0.16]],                       // Mi6 doble rápido: "atiende ya"
+    re:       [[659.3, 0], [523.3, 0.38]],                         // Mi5-Do5 "din-don": aviso tranquilo
+    general:  [[880, 0], [1108.7, 0.2]],                           // La5-Do#6 ascendente
   };
+  const DURACION_NOTA = 0.9;
+  function campanilla(f, t) {
+    [[1, 1], [2, 0.18], [3, 0.06]].forEach(([mult, peso]) => {
+      const o = audioCtx.createOscillator(), g = audioCtx.createGain();
+      o.type = 'sine'; o.frequency.value = f * mult;
+      const v = CFG.VOLUMEN * peso;
+      g.gain.setValueAtTime(0.0001, t);
+      g.gain.exponentialRampToValueAtTime(v, t + 0.012);
+      g.gain.exponentialRampToValueAtTime(0.0001, t + DURACION_NOTA / mult);
+      o.connect(g); g.connect(audioCtx.destination);
+      o.start(t); o.stop(t + DURACION_NOTA);
+    });
+  }
   function alarmaSonora(tipo) {
     if (!audioCtx || audioCtx.state !== 'running' || CFG.VOLUMEN <= 0) return;
     const pat = PATRONES[tipo] || PATRONES.general;
-    let t = audioCtx.currentTime + 0.02;
+    const durPatron = Math.max(...pat.map(([, ini]) => ini)) + 0.6;
+    let t0 = audioCtx.currentTime + 0.03;
     for (let rep = 0; rep < CFG.REPETICIONES_SONIDO; rep++) {
-      for (const [f, d] of pat) {
-        if (f) {
-          const o = audioCtx.createOscillator(), g = audioCtx.createGain();
-          o.type = 'square'; o.frequency.value = f;
-          g.gain.setValueAtTime(0, t);
-          g.gain.linearRampToValueAtTime(CFG.VOLUMEN, t + 0.01);
-          g.gain.setValueAtTime(CFG.VOLUMEN, t + d - 0.02);
-          g.gain.linearRampToValueAtTime(0, t + d);
-          o.connect(g); g.connect(audioCtx.destination);
-          o.start(t); o.stop(t + d);
-        }
-        t += d;
-      }
-      t += 0.35;
+      pat.forEach(([f, ini]) => campanilla(f, t0 + ini));
+      t0 += durPatron + 0.25;
     }
   }
   function banner(titulo, texto, enlace) {
