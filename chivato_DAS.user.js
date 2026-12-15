@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Chivato DAS (wallboard 936)
 // @namespace    wesser-das
-// @version      3.1
+// @version      3.2
 // @description  Alarmas del DAS sobre el wallboard 936 de Diabolocom: % abandono, llamadas en espera, REs activos y tablero no abierto
 // @match        https://fr6.engage.diabolocom.com/app/*
 // @grant        GM_notification
@@ -19,7 +19,7 @@
   'use strict';
 
   // ===================== CONFIGURACIÓN =====================
-  const VERSION = '3.1';
+  const VERSION = '3.2';
   const CFG = {
     WALLBOARD_URL: 'https://fr6.engage.diabolocom.com/app/wallboards/view/936',
     UMBRAL_ABANDONO_PCT: 5,          // alarma si % abandono >= este valor
@@ -43,6 +43,7 @@
     REPETIR_SIN_TABLERO_MIN: 10,
     VOLUMEN: 0.23,                   // 0 = sin sonido · 0.23 por defecto · 0.5 alto
     REPETICIONES_SONIDO: 2,          // veces que se repite el patrón en cada aviso
+    CADUCIDAD_AVISO_MIN: 5,          // los avisos (Windows y recuadro rojo) desaparecen solos pasados X min
   };
   // =========================================================
 
@@ -127,6 +128,7 @@
     const p = document.createElement('div'); p.textContent = texto;
     const s = document.createElement('small'); s.textContent = `${new Date().toLocaleTimeString('es-ES')} · ${enlace ? 'clic para abrir el tablero' : 'clic para cerrar'}`;
     el.append(b, p, s);
+    el.dataset.creado = Date.now();
     el.onclick = () => { if (enlace) window.open(enlace, '_blank'); el.remove(); };
     box.prepend(el);
     while (box.children.length > 6) box.lastChild.remove();
@@ -134,7 +136,7 @@
   function avisar(titulo, texto, enlace, tipo) {
     console.log('[CHIVATO]', titulo, '-', texto);
     try {
-      GM_notification({ title: titulo, text: texto, silent: !!(audioCtx && audioCtx.state === 'running' && CFG.VOLUMEN > 0), timeout: 0,
+      GM_notification({ title: titulo, text: texto, silent: !!(audioCtx && audioCtx.state === 'running' && CFG.VOLUMEN > 0), timeout: CFG.CADUCIDAD_AVISO_MIN * 60000,
         onclick: () => { if (enlace) window.open(enlace, '_blank'); else window.focus(); } });
     } catch (e) {}
     banner(titulo, texto, enlace);
@@ -161,6 +163,12 @@
     pintar();
     document.body.appendChild(c);
   }
+
+  // Caducidad de los recuadros rojos
+  cadaMs(15000, () => {
+    const limite = Date.now() - CFG.CADUCIDAD_AVISO_MIN * 60000;
+    document.querySelectorAll('#chivato-box > div').forEach(el => { if (Number(el.dataset.creado) < limite) el.remove(); });
+  });
 
   // =====================================================================
   //  PESTAÑAS QUE NO SON EL TABLERO: avisar si no hay tablero abierto
@@ -252,8 +260,16 @@
   // ---------- Lógica de alarmas ----------
   const S = { llamadasPrev: null, abandonoSobre: false, esperaAviso: {}, sinReDesde: null, sinReAviso: 0, ultOk: Date.now(), avisoSinDatos: false };
 
+  let ultCiclo = Date.now();
   function ciclo() {
     botones();
+    const hueco = Date.now() - ultCiclo; ultCiclo = Date.now();
+    if (hueco > 60000) {
+      // Volvemos de una pausa (equipo bloqueado o escritorio remoto desconectado): solo se toma la foto actual, sin avisar de lo atrasado
+      const ab0 = leerAbandono();
+      if (ab0) { S.llamadasPrev = ab0.llamadas; S.abandonoSobre = ab0.pct >= CFG.UMBRAL_ABANDONO_PCT; }
+      return;
+    }
     const ab = leerAbandono(), esperas = leerEsperas(), estados = leerEstadosRE(), ahora = Date.now();
 
     if (!ab && !esperas && !estados) {
