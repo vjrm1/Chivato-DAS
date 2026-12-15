@@ -1,13 +1,14 @@
 // ==UserScript==
 // @name         Chivato DAS (wallboard 936)
 // @namespace    wesser-das
-// @version      3.2
+// @version      3.3
 // @description  Alarmas del DAS sobre el wallboard 936 de Diabolocom: % abandono, llamadas en espera, REs activos y tablero no abierto
 // @match        https://fr6.engage.diabolocom.com/app/*
 // @grant        GM_notification
 // @grant        GM_getValue
 // @grant        GM_setValue
-// @run-at       document-idle
+// @grant        unsafeWindow
+// @run-at       document-start
 // @noframes
 // @updateURL    https://raw.githubusercontent.com/vjrm1/Chivato-DAS/main/chivato_DAS.user.js
 // @downloadURL  https://raw.githubusercontent.com/vjrm1/Chivato-DAS/main/chivato_DAS.user.js
@@ -19,7 +20,7 @@
   'use strict';
 
   // ===================== CONFIGURACIÓN =====================
-  const VERSION = '3.2';
+  const VERSION = '3.3';
   const CFG = {
     WALLBOARD_URL: 'https://fr6.engage.diabolocom.com/app/wallboards/view/936',
     UMBRAL_ABANDONO_PCT: 5,          // alarma si % abandono >= este valor
@@ -48,6 +49,20 @@
   // =========================================================
 
   const ES_TABLERO = location.href.startsWith(CFG.WALLBOARD_URL);
+
+  // En la pestaña del tablero, Diabolocom no debe enterarse de que la pestaña está oculta,
+  // para que siga actualizando los datos aunque el RE esté trabajando en otra pestaña.
+  if (ES_TABLERO) {
+    try {
+      const W = typeof unsafeWindow !== 'undefined' ? unsafeWindow : window;
+      const P = W.Document.prototype;
+      Object.defineProperty(P, 'hidden', { get: () => false, configurable: true });
+      Object.defineProperty(P, 'visibilityState', { get: () => 'visible', configurable: true });
+      Object.defineProperty(P, 'webkitHidden', { get: () => false, configurable: true });
+      ['visibilitychange', 'webkitvisibilitychange'].forEach(ev =>
+        W.document.addEventListener(ev, e => e.stopImmediatePropagation(), true));
+    } catch (e) { console.log('[CHIVATO] no se pudo mantener el tablero activo en segundo plano', e); }
+  }
   const ES_LOGIN = location.pathname.startsWith('/app/login');
   const norm = s => (s || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/\s+/g, ' ').trim();
   const canal = 'BroadcastChannel' in window ? new BroadcastChannel('chivato-das') : null;
@@ -115,6 +130,7 @@
     }
   }
   function banner(titulo, texto, enlace) {
+    if (!document.body) return;
     let box = document.getElementById('chivato-box');
     if (!box) {
       box = document.createElement('div');
@@ -145,6 +161,7 @@
 
   // ---------- Botones (solo en el tablero) ----------
   function botones() {
+    if (!document.body) return;
     if (document.getElementById('chivato-botones')) return;
     const c = document.createElement('div');
     c.id = 'chivato-botones';
@@ -241,20 +258,16 @@
     return out;
   }
 
-  // ---------- Autodiagnóstico: ¿se actualiza el tablero en segundo plano? ----------
-  let ultCambioDOM = Date.now(), maxHuecoOculto = 0;
-  new MutationObserver(() => {
-    const ahora = Date.now();
-    if (document.hidden) maxHuecoOculto = Math.max(maxHuecoOculto, ahora - ultCambioDOM);
-    ultCambioDOM = ahora;
-  }).observe(document.body, { subtree: true, childList: true, characterData: true });
-  function diagnosticoSegundoPlano(hayRE) {
-    if (!hayRE || !enHorario()) return;
-    const hueco = Math.max(maxHuecoOculto, document.hidden ? Date.now() - ultCambioDOM : 0);
-    if (hueco > 30000 && GM_getValue('diag_avisado') !== hoyISO()) {
-      avisar('Tablero con retraso', `Con la pestaña oculta, el tablero ha tardado ${Math.round(hueco / 1000)} s en actualizarse. Abre el 936 en una ventana aparte y déjala visible.`);
-      GM_setValue('diag_avisado', hoyISO());
-    }
+  // ---------- Control de datos congelados ----------
+  // Los contadores de tiempo de "Agentes parados" avanzan cada segundo. Si no cambian en 90 s,
+  // el tablero no se está actualizando: no se avisa con datos viejos y se avisa de que está congelado.
+  let firmaTiempos = '', ultCambioTiempos = Date.now();
+  function tableroCongelado() {
+    const w = widget('Agentes parados');
+    const tiempos = w ? lineas(w).filter(esHora).join('|') : '';
+    if (!tiempos) { ultCambioTiempos = Date.now(); return false; }   // sin REs en la lista no se puede comprobar
+    if (tiempos !== firmaTiempos) { firmaTiempos = tiempos; ultCambioTiempos = Date.now(); return false; }
+    return Date.now() - ultCambioTiempos > 90000;
   }
 
   // ---------- Lógica de alarmas ----------
@@ -280,7 +293,22 @@
       return;
     }
     S.ultOk = ahora; S.avisoSinDatos = false;
-    diagnosticoSegundoPlano(estados && estados.length > 0);
+
+    if (tableroCongelado()) {
+      if (enHorario() && ahora - (S.congeladoAviso || 0) >= 10 * 60000) {
+        avisar('Tablero congelado', 'El wallboard 936 lleva más de 90 s sin actualizarse. Haz clic en su pestaña o recárgala (F5). Mientras tanto no se avisa.');
+        S.congeladoAviso = ahora;
+      }
+      S.estabaCongelado = true;
+      return;
+    }
+    S.congeladoAviso = 0;
+    if (S.estabaCongelado) {
+      // Acaba de descongelarse: se toma la foto actual sin avisar de lo acumulado
+      S.estabaCongelado = false;
+      if (ab) { S.llamadasPrev = ab.llamadas; S.abandonoSobre = ab.pct >= CFG.UMBRAL_ABANDONO_PCT; }
+      return;
+    }
 
     if (!enHorario() || !soyLider()) {
       S.abandonoSobre = ab ? ab.pct >= CFG.UMBRAL_ABANDONO_PCT : false;
