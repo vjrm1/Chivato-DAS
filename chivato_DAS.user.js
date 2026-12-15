@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Chivato DAS (wallboard 936)
 // @namespace    wesser-das
-// @version      3.3
+// @version      3.4
 // @description  Alarmas del DAS sobre el wallboard 936 de Diabolocom: % abandono, llamadas en espera, REs activos y tablero no abierto
 // @match        https://fr6.engage.diabolocom.com/app/*
 // @grant        GM_notification
@@ -20,13 +20,15 @@
   'use strict';
 
   // ===================== CONFIGURACIÓN =====================
-  const VERSION = '3.3';
+  const VERSION = '3.4';
   const CFG = {
     WALLBOARD_URL: 'https://fr6.engage.diabolocom.com/app/wallboards/view/936',
     UMBRAL_ABANDONO_PCT: 5,          // alarma si % abandono >= este valor
     UMBRAL_ESPERA_SEG: 5,            // alarma si alguna ONG tiene espera > este valor
     REPETIR_ESPERA_SEG: 60,          // si la espera sigue por encima, repetir cada X s (0 = no repetir)
-    REPETIR_SIN_RE_MIN: 10,          // aviso "ningún RE activo" cada X min mientras dure
+    REPETIR_SIN_RE_MIN: 10,
+    SEG_CONFIRMAR_SIN_RE: 60,        // la situación "ningún RE activo" debe durar X s antes del primer aviso
+    SEG_ARRANQUE: 20,                // tras abrir o recargar el tablero, X s sin avisar mientras termina de cargar          // aviso "ningún RE activo" cada X min mientras dure
     ESTADO_ACTIVO: 'Activo',         // único estado que cuenta como RE activo (el widget 'Agentes parados' debe mostrar solo REs)
     HORARIO: [                       // 0=domingo … 6=sábado
       { dias: [1, 2, 3, 4], desde: '10:00', hasta: '21:00' },
@@ -274,6 +276,7 @@
   const S = { llamadasPrev: null, abandonoSobre: false, esperaAviso: {}, sinReDesde: null, sinReAviso: 0, ultOk: Date.now(), avisoSinDatos: false };
 
   let ultCiclo = Date.now();
+  const INICIO = Date.now();
   function ciclo() {
     botones();
     const hueco = Date.now() - ultCiclo; ultCiclo = Date.now();
@@ -306,6 +309,12 @@
     if (S.estabaCongelado) {
       // Acaba de descongelarse: se toma la foto actual sin avisar de lo acumulado
       S.estabaCongelado = false;
+      if (ab) { S.llamadasPrev = ab.llamadas; S.abandonoSobre = ab.pct >= CFG.UMBRAL_ABANDONO_PCT; }
+      return;
+    }
+
+    if (ahora - INICIO < CFG.SEG_ARRANQUE * 1000) {
+      // El tablero aún está cargando: solo se toma la foto inicial
       if (ab) { S.llamadasPrev = ab.llamadas; S.abandonoSobre = ab.pct >= CFG.UMBRAL_ABANDONO_PCT; }
       return;
     }
@@ -347,7 +356,7 @@
       const hayActivo = estados.some(e => e.estado === norm(CFG.ESTADO_ACTIVO));
       if (!hayActivo) {
         if (!S.sinReDesde) S.sinReDesde = ahora;
-        if (ahora - S.sinReAviso >= CFG.REPETIR_SIN_RE_MIN * 60000) {
+        if (ahora - S.sinReDesde >= CFG.SEG_CONFIRMAR_SIN_RE * 1000 && ahora - S.sinReAviso >= CFG.REPETIR_SIN_RE_MIN * 60000) {
           const mins = Math.round((ahora - S.sinReDesde) / 60000);
           const detalle = estados.length ? estados.map(e => `${e.nombre.split(' ')[0]}: ${e.estado}`).join(' · ') : 'Ningún RE conectado.';
           avisar('Ningún RE activo', `${mins ? `Desde hace ${mins} min. ` : ''}${detalle}`, null, 're');
