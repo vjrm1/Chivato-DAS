@@ -26,9 +26,9 @@
     UMBRAL_ABANDONO_PCT: 5,          // alarma si % abandono >= este valor
     UMBRAL_ESPERA_SEG: 5,            // alarma si alguna ONG tiene espera > este valor
     REPETIR_ESPERA_SEG: 60,          // si la espera sigue por encima, repetir cada X s (0 = no repetir)
-    REPETIR_SIN_RE_MIN: 10,
+    REPETIR_SIN_RE_MIN: 10,          // aviso "ningún RE activo" cada X min mientras dure
     SEG_CONFIRMAR_SIN_RE: 60,        // la situación "ningún RE activo" debe durar X s antes del primer aviso
-    SEG_ARRANQUE: 20,                // tras abrir o recargar el tablero, X s sin avisar mientras termina de cargar          // aviso "ningún RE activo" cada X min mientras dure
+    SEG_ARRANQUE: 20,                // tras abrir o recargar el tablero, X s sin avisar mientras termina de cargar
     ESTADO_ACTIVO: 'Activo',         // único estado que cuenta como RE activo (el widget 'Agentes parados' debe mostrar solo REs)
     HORARIO: [                       // 0=domingo … 6=sábado
       { dias: [1, 2, 3, 4], desde: '10:00', hasta: '21:00' },
